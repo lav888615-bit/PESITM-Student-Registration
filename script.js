@@ -1,18 +1,25 @@
 /**
  * PES Institute of Technology and Management (PESITM) — Student Registration Portal
- * Client-side Interactions, Multi-step Navigation & Validation
+ * GitHub Pages Static Edition (Client-side Validation, Summary View & Print)
  * Technologies: Vanilla JavaScript + jQuery
+ * Note: Applications are validated and displayed in the browser only and are
+ * NOT permanently stored on any server or database.
  */
 
 (function ($) {
   'use strict';
 
   const TOTAL_STEPS = 4;
+  const DEFAULT_TITLE = document.title;
+  const DEFAULT_COLLEGE = 'PES Institute of Technology and Management (PESITM)';
+  const DEFAULT_UNIVERSITY = 'Visvesvaraya Technological University (VTU), Belagavi';
+
   let currentStep = 1;
   let maxCompletedStep = 0;
   let selectedSkills = [];
   let photoDataUrl = '';
   let photoFileRef = null;
+  let currentRefId = '';
   let toastTimer = null;
 
   // Initialize Lucide icons safely
@@ -33,7 +40,7 @@
     }, 3200);
   }
 
-  // Escape HTML safely for dynamic previews
+  // Escape HTML safely for dynamic chips
   function escapeHtml(str) {
     return String(str)
       .replace(/&/g, '&amp;')
@@ -59,6 +66,51 @@
       digits = digits.slice(2);
     }
     return digits;
+  }
+
+  // Generate unique PESITM reference number (e.g., PESITM-2026-8F4K2P)
+  function generateReferenceNumber() {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let suffix = '';
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      const arr = new Uint32Array(6);
+      window.crypto.getRandomValues(arr);
+      for (let i = 0; i < 6; i++) {
+        suffix += alphabet[arr[i] % alphabet.length];
+      }
+    } else {
+      for (let i = 0; i < 6; i++) {
+        suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+      }
+    }
+    return 'PESITM-' + new Date().getFullYear() + '-' + suffix;
+  }
+
+  // Format IST submission timestamp
+  function getFormattedIstTimestamp() {
+    try {
+      const formatted = new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true
+      }).format(new Date());
+      return 'Generated on ' + formatted + ' IST';
+    } catch (err) {
+      return 'Generated on ' + new Date().toLocaleString() + ' IST';
+    }
+  }
+
+  // Set dynamic min/max date bounds on DOB (applicant age 15–70)
+  function applyDobBounds() {
+    const now = new Date();
+    const pad = function (n) { return String(n).padStart(2, '0'); };
+    const maxDate = (now.getFullYear() - 15) + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    const minDate = (now.getFullYear() - 70) + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    $('#dob').attr('max', maxDate).attr('min', minDate);
   }
 
   // Field error display helpers
@@ -97,7 +149,7 @@
   }
 
   /* -------------------------------------------------------------------------
-     Validation Rules (per-field + per-step)
+     Validation Rules (matching original PHP + JS portal rules)
      ------------------------------------------------------------------------- */
   function validateField(fieldId) {
     switch (fieldId) {
@@ -126,8 +178,7 @@
       }
 
       case 'gender': {
-        const val = $('#gender').val();
-        return val
+        return $('#gender').val()
           ? setFieldError(fieldId, '')
           : setFieldError(fieldId, 'Please select your gender.');
       }
@@ -232,8 +283,7 @@
       }
 
       case 'passing_year': {
-        const val = $('#passing_year').val();
-        return val
+        return $('#passing_year').val()
           ? setFieldError(fieldId, '')
           : setFieldError(fieldId, 'Please select your expected or passing year.');
       }
@@ -286,17 +336,18 @@
     }
   }
 
+  function classifyCgpa(score) {
+    if (score >= 7.5) return { label: 'Distinction', cls: 'distinction' };
+    if (score >= 6.0) return { label: 'First Class', cls: 'first-class' };
+    return { label: 'Pass Class', cls: 'standard' };
+  }
+
   function updateCgpaBadge(score) {
     const $badge = $('#cgpaBadge');
     $badge.removeClass('show distinction first-class standard');
     if (score === null || isNaN(score)) return;
-    if (score >= 7.5) {
-      $badge.text('Distinction').addClass('show distinction');
-    } else if (score >= 6.0) {
-      $badge.text('First Class').addClass('show first-class');
-    } else {
-      $badge.text('Pass Class').addClass('show standard');
-    }
+    const info = classifyCgpa(score);
+    $badge.text(info.label).addClass('show ' + info.cls);
   }
 
   const STEP_FIELDS = {
@@ -357,7 +408,6 @@
       $container.append($chip);
     });
 
-    // Update quick-add suggestion buttons
     $('.skill-suggest-btn').each(function () {
       const s = String($(this).data('skill')).toLowerCase();
       const exists = selectedSkills.some(function (item) {
@@ -438,35 +488,34 @@
   }
 
   /* -------------------------------------------------------------------------
+     Format Date helper
+     ------------------------------------------------------------------------- */
+  function formatDobDisplay(dobVal) {
+    if (!dobVal) return '—';
+    const d = new Date(dobVal + 'T00:00:00');
+    return isNaN(d.getTime())
+      ? dobVal
+      : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+
+  /* -------------------------------------------------------------------------
      Populate Step 4 Review Summary
      ------------------------------------------------------------------------- */
   function populateReviewSummary() {
-    // Photo
     if (photoDataUrl) {
       $('#rev_photo_box').html('<img src="' + photoDataUrl + '" alt="Applicant profile photo preview">');
     } else {
       $('#rev_photo_box').html('<i data-lucide="user"></i>');
     }
 
-    // Personal
     $('#rev_full_name').text($('#full_name').val().trim() || '—');
-    const dobVal = $('#dob').val();
-    if (dobVal) {
-      const d = new Date(dobVal + 'T00:00:00');
-      const formattedDob = isNaN(d.getTime())
-        ? dobVal
-        : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-      $('#rev_dob').text(formattedDob);
-    } else {
-      $('#rev_dob').text('—');
-    }
+    $('#rev_dob').text(formatDobDisplay($('#dob').val()));
     $('#rev_gender').text($('#gender').val() || '—');
     const mobileClean = cleanIndianMobile($('#mobile').val());
     $('#rev_mobile').text(mobileClean ? '+91 ' + mobileClean : '—');
     $('#rev_email').text($('#email').val().trim() || '—');
     $('#rev_address').text($('#address').val().trim() || '—');
 
-    // Academic
     $('#rev_college_name').text($('#college_name').val().trim() || '—');
     $('#rev_university').text($('#university').val().trim() || '—');
     $('#rev_usn').text($('#usn').val().trim().toUpperCase() || '—');
@@ -476,7 +525,6 @@
     $('#rev_cgpa').text(cgpaVal ? Number(cgpaVal).toFixed(2) + ' / 10.00' : '—');
     $('#rev_passing_year').text($('#passing_year').val() || '—');
 
-    // Additional
     $('#rev_course_interested').text($('#course_interested').val() || '—');
 
     const $revSkills = $('#rev_skills').empty();
@@ -507,6 +555,135 @@
   }
 
   /* -------------------------------------------------------------------------
+     Render Confirmation View (Client-side equivalent of process.php)
+     ------------------------------------------------------------------------- */
+  function showConfirmationView() {
+    currentRefId = generateReferenceNumber();
+
+    const fullName = $('#full_name').val().trim();
+    const dobFormatted = formatDobDisplay($('#dob').val());
+    const gender = $('#gender').val();
+    const email = $('#email').val().trim();
+    const mobile = '+91 ' + cleanIndianMobile($('#mobile').val());
+    const address = $('#address').val().trim();
+    const collegeName = $('#college_name').val().trim();
+    const university = $('#university').val().trim();
+    const usn = $('#usn').val().trim().toUpperCase();
+    const department = $('#department').val();
+    const semester = $('#semester').val();
+    const cgpaNum = Number($('#cgpa').val().trim());
+    const cgpaFormatted = cgpaNum.toFixed(2) + ' / 10.00';
+    const cgpaMeta = classifyCgpa(cgpaNum);
+    const passingYear = $('#passing_year').val();
+    const course = $('#course_interested').val();
+    const certifications = $('#certifications').val().trim() || 'None listed';
+    const careers = $('input[name="career_interests[]"]:checked').map(function () {
+      return $(this).val();
+    }).get();
+
+    // Populate banner & letterhead
+    $('#referenceNumberText').text(currentRefId);
+    $('#printRefNumber').text(currentRefId);
+    $('#conf_timeline_ref').text(currentRefId);
+    $('#conf_greeting_name').text(fullName);
+    $('#conf_submitted_at').text(getFormattedIstTimestamp());
+
+    // Populate profile header
+    if (photoDataUrl) {
+      const $img = $('<img>').attr('src', photoDataUrl).attr('alt', 'Applicant photo of ' + fullName);
+      $('#conf_avatar').empty().append($img);
+    } else {
+      $('#conf_avatar').html('<i data-lucide="user"></i>');
+    }
+    $('#conf_hero_name').text(fullName);
+    $('#conf_hero_sub').text(usn + ' • ' + department);
+    $('#conf_hero_email').text(email);
+    $('#conf_hero_mobile').text(mobile);
+    $('#conf_hero_course').text(course);
+
+    // Populate detail cards (strictly via .text() for XSS safety)
+    $('#conf_full_name').text(fullName);
+    $('#conf_dob').text(dobFormatted);
+    $('#conf_gender').text(gender);
+    $('#conf_mobile').text(mobile);
+    $('#conf_email').text(email);
+    $('#conf_address').text(address);
+
+    $('#conf_college_name').text(collegeName);
+    $('#conf_university').text(university);
+    $('#conf_usn').text(usn);
+    $('#conf_passing_year').text(passingYear);
+    $('#conf_semester').text(semester);
+    $('#conf_cgpa').text(cgpaFormatted);
+    $('#conf_cgpa_badge')
+      .removeClass('distinction first-class standard')
+      .addClass('show ' + cgpaMeta.cls)
+      .text(cgpaMeta.label);
+
+    $('#conf_course_interested').text(course);
+    $('#conf_certifications').text(certifications);
+
+    const $confSkills = $('#conf_skills').empty();
+    selectedSkills.forEach(function (skill) {
+      $confSkills.append($('<span class="tag-pill tag-pill-blue"></span>').text(skill));
+    });
+
+    const $confCareers = $('#conf_career_interests').empty();
+    careers.forEach(function (career) {
+      $confCareers.append($('<span class="tag-pill"></span>').text(career));
+    });
+
+    // Switch views cleanly
+    $('#landingView').addClass('is-hidden').hide();
+    $('#confirmationView').addClass('is-visible').fadeIn(240);
+    $('#navActionsLanding').hide();
+    $('#navActionsConfirm').css('display', 'flex');
+    document.title = 'Application Submitted | ' + currentRefId + ' — PESITM';
+
+    refreshIcons();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    // Re-enable submit button in case user returns to start a new form
+    $('#submitBtn').prop('disabled', false).html('<i data-lucide="send"></i><span>Submit Application</span>');
+    refreshIcons();
+  }
+
+  function showLandingView(scrollTarget) {
+    $('#confirmationView').removeClass('is-visible').hide();
+    $('#landingView').removeClass('is-hidden').show();
+    $('#navActionsConfirm').hide();
+    $('#navActionsLanding').css('display', 'flex');
+    document.title = DEFAULT_TITLE;
+    refreshIcons();
+
+    if (scrollTarget) {
+      const $el = $(scrollTarget);
+      if ($el.length) {
+        $('html, body').animate({ scrollTop: Math.max($el.offset().top - 80, 0) }, 260);
+      }
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  function resetPortalForm() {
+    document.getElementById('registrationForm').reset();
+    $('#college_name').val(DEFAULT_COLLEGE);
+    $('#university').val(DEFAULT_UNIVERSITY);
+    selectedSkills = [];
+    syncSkills();
+    resetPhotoUI();
+    updateCgpaBadge(null);
+    $('.form-group').removeClass('has-error has-success');
+    $('.field-error').text('').hide();
+    $('#declarationBox').removeClass('has-error checked');
+    hideStepAlert();
+    maxCompletedStep = 0;
+    currentRefId = '';
+    goToStep(1, false);
+  }
+
+  /* -------------------------------------------------------------------------
      Step Transition & Progress Bar Update
      ------------------------------------------------------------------------- */
   function goToStep(stepNumber, scrollToTop) {
@@ -514,7 +691,6 @@
     currentStep = stepNumber;
     hideStepAlert();
 
-    // Show target step panel with smooth jQuery transition
     $('.form-step').removeClass('active').hide();
     const $targetStep = $('.form-step[data-step="' + currentStep + '"]');
     $targetStep.fadeIn(220).addClass('active');
@@ -523,7 +699,6 @@
       populateReviewSummary();
     }
 
-    // Update stepper indicator items
     $('.stepper-item').each(function () {
       const s = Number($(this).data('step'));
       const $circle = $(this).find('.stepper-circle');
@@ -540,14 +715,12 @@
       }
     });
 
-    // Update progress bars & badge
     const pct = Math.round((currentStep / TOTAL_STEPS) * 100);
     $('#progressFill').css('width', pct + '%').toggleClass('is-complete', currentStep === TOTAL_STEPS);
     $('#topProgressLine').css('width', pct + '%');
     $('#progressPercent').text(pct + '%');
     $('#stepCounterBadge').text('Step ' + currentStep + ' of ' + TOTAL_STEPS);
 
-    // Toggle footer navigation buttons
     $('#prevBtn').toggle(currentStep > 1);
     $('#nextBtn').toggle(currentStep < TOTAL_STEPS);
     $('#submitBtn').toggle(currentStep === TOTAL_STEPS);
@@ -576,9 +749,54 @@
   }
 
   /* -------------------------------------------------------------------------
+     Clipboard Helper
+     ------------------------------------------------------------------------- */
+  function copyReferenceId(refId, btnEl) {
+    if (!refId) return;
+    const onCopied = function () {
+      if (btnEl) {
+        const orig = btnEl.innerHTML;
+        btnEl.innerHTML = '<i data-lucide="check"></i><span>Copied!</span>';
+        refreshIcons();
+        setTimeout(function () {
+          btnEl.innerHTML = orig;
+          refreshIcons();
+        }, 2000);
+      }
+      showToast('Reference ID ' + refId + ' copied to clipboard.');
+    };
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(refId).then(onCopied).catch(function () {
+        fallbackCopy(refId, onCopied);
+      });
+    } else {
+      fallbackCopy(refId, onCopied);
+    }
+  }
+
+  function fallbackCopy(text, cb) {
+    const temp = document.createElement('textarea');
+    temp.value = text;
+    temp.style.position = 'fixed';
+    temp.style.opacity = '0';
+    document.body.appendChild(temp);
+    temp.select();
+    try {
+      document.execCommand('copy');
+      cb();
+    } catch (err) {
+      showToast('Copy Reference ID manually: ' + text);
+    }
+    document.body.removeChild(temp);
+  }
+
+  /* -------------------------------------------------------------------------
      DOM Ready Initialization
      ------------------------------------------------------------------------- */
   $(function () {
+    applyDobBounds();
+    $('#footerYear').text(new Date().getFullYear());
     refreshIcons();
 
     // Navbar scroll elevation
@@ -586,9 +804,10 @@
       $('#siteHeader').toggleClass('scrolled', $(this).scrollTop() > 14);
     });
 
-    // Active nav link highlight on scroll
+    // Active nav link highlight on scroll (only while landing view is visible)
     const navSections = ['home', 'about', 'registration', 'contact'];
     $(window).on('scroll', function () {
+      if ($('#landingView').hasClass('is-hidden')) return;
       const scrollPos = $(this).scrollTop() + 140;
       let activeId = 'home';
       navSections.forEach(function (id) {
@@ -599,6 +818,19 @@
       });
       $('.nav-links .nav-link').removeClass('active');
       $('.nav-links .nav-link[href="#' + activeId + '"]').addClass('active');
+    });
+
+    // Navigation back from confirmation view to any landing section
+    $(document).on('click', '.nav-to-landing', function (e) {
+      const target = $(this).data('target') || $(this).attr('href');
+      if ($('#confirmationView').hasClass('is-visible')) {
+        e.preventDefault();
+        showLandingView(target);
+      }
+    });
+
+    $(document).on('click', '.js-return-home', function () {
+      showLandingView('#home');
     });
 
     // Mobile menu toggle
@@ -659,13 +891,24 @@
 
       if (valid) {
         $('#loginNotice')
-          .text('Demo Mode: No applicant database is connected in this deployment. Submit a new application to generate a live Reference ID and confirmation slip.')
+          .text('Demo Mode: This GitHub Pages static edition has no connected database or server storage. Submit the registration form to generate a printable browser summary.')
           .addClass('show');
       }
     });
 
-    // Only proceed if the registration form exists on the page
-    if (!$('#registrationForm').length) return;
+    // Confirmation page buttons
+    $('#copyRefBtn').on('click', function () {
+      copyReferenceId(currentRefId, this);
+    });
+
+    $('#printAppBtn').on('click', function () {
+      window.print();
+    });
+
+    $('#newAppBtn').on('click', function () {
+      resetPortalForm();
+      showLandingView('#registration');
+    });
 
     // Next / Previous step buttons
     $('#nextBtn').on('click', function () {
@@ -696,7 +939,7 @@
       goToStep(targetStep, true);
     });
 
-    // Real-time blur/input validation
+    // Real-time blur/change validation
     const liveFields = [
       'full_name', 'dob', 'gender', 'email', 'mobile', 'address',
       'college_name', 'university', 'usn', 'department', 'semester',
@@ -725,12 +968,10 @@
       }
     });
 
-    // Career interest pill change
     $('input[name="career_interests[]"]').on('change', function () {
       validateField('career_interests');
     });
 
-    // Declaration checkbox
     $('#declaration').on('change', function () {
       validateField('declaration');
     });
@@ -821,19 +1062,18 @@
       }
     });
 
-    // Final form submission validation guard
+    // Final form submission handler (client-side validation + confirmation view)
     $('#registrationForm').on('submit', function (e) {
-      // Flush any skill text still typed in the input box
+      e.preventDefault();
+
       const leftoverSkill = $('#skillInput').val().trim();
       if (leftoverSkill) {
         addSkill(leftoverSkill);
         $('#skillInput').val('');
       }
 
-      // Re-validate all 4 steps before allowing POST to process.php
       for (let step = 1; step <= TOTAL_STEPS; step++) {
         if (!validateStep(step)) {
-          e.preventDefault();
           if (step !== currentStep) {
             goToStep(step, true);
             validateStep(step);
@@ -842,55 +1082,16 @@
         }
       }
 
-      // Normalize mobile to clean 10 digits on submit
-      $('#mobile').val(cleanIndianMobile($('#mobile').val()));
-
-      // Show submitting feedback state
       const $btn = $('#submitBtn');
-      $btn.prop('disabled', true).html('<span class="btn-spinner" aria-hidden="true"></span><span>Submitting Application...</span>');
-      return true;
+      $btn.prop('disabled', true).html('<span class="btn-spinner" aria-hidden="true"></span><span>Generating Summary...</span>');
+
+      setTimeout(function () {
+        showConfirmationView();
+        showToast('Application validated! Use Download / Print to save a PDF copy.');
+      }, 380);
+
+      return false;
     });
   });
-
-  // Expose minimal copy helper for process.php confirmation page
-  window.copyReferenceId = function (refId, btnEl) {
-    if (!refId) return;
-    const onCopied = function () {
-      if (btnEl) {
-        const orig = btnEl.innerHTML;
-        btnEl.innerHTML = '<i data-lucide="check"></i><span>Copied!</span>';
-        refreshIcons();
-        setTimeout(function () {
-          btnEl.innerHTML = orig;
-          refreshIcons();
-        }, 2000);
-      }
-      showToast('Reference ID ' + refId + ' copied to clipboard.');
-    };
-
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(refId).then(onCopied).catch(function () {
-        fallbackCopy(refId, onCopied);
-      });
-    } else {
-      fallbackCopy(refId, onCopied);
-    }
-  };
-
-  function fallbackCopy(text, cb) {
-    const temp = document.createElement('textarea');
-    temp.value = text;
-    temp.style.position = 'fixed';
-    temp.style.opacity = '0';
-    document.body.appendChild(temp);
-    temp.select();
-    try {
-      document.execCommand('copy');
-      cb();
-    } catch (err) {
-      showToast('Copy Reference ID manually: ' + text);
-    }
-    document.body.removeChild(temp);
-  }
 
 })(jQuery);
